@@ -12,10 +12,59 @@ Research slices on **model evaluation beyond accuracy**:
 8. **Slice H**: **Dirichlet (matrix) scaling** with ODIR, pre-registered on fresh seeds, and slice G's call re-scored with a debiased estimator. Dirichlet stays OFF; temperature stays the default.
 9. **Slice I**: Dirichlet with a **wider ODIR lambda grid** (to 1e3), pre-registered on fresh seeds. Still OFF; temperature stays the default.
 10. **Slice J**: Dirichlet with a **fixed lambda (100)** or lambda chosen on a **30% holdout**, pre-registered on fresh seeds. Both OFF; temperature stays the default.
-11. **Slice K (this PR)**: slice J **re-scored with converged Dirichlet fits** (`converge=True`). Verdicts hold; the default stop was acting as early stopping for flexible maps.
+11. **Slice K**: slice J **re-scored with converged Dirichlet fits** (`converge=True`). Verdicts hold; the default stop was acting as early stopping for flexible maps.
+12. **Slice L (this PR)**: **temperature scaling for MLPs**, on probabilities vs on raw logits, pre-registered on fresh seeds. Temperature fixes the miscalibrated nets on every seed but misses the 3-of-4-cell bar (not validated for neural nets); the logit path stays OFF.
 
 Public / synthetic data only. Methodology demos -- **not** production accuracy claims.
 
+
+## Slice L (2026-12-05): temperature scaling for neural nets; it fixes the miscalibrated MLPs, misses the 3-of-4 bar, and the logit path stays OFF
+
+The "next slices" list named multiclass temperature scaling for neural nets as untested. Slice L fits two scikit-learn
+MLPs on slice G's datasets and split: `mlp_es` (64 units, alpha 1e-3, early stopping) and `mlp_long` (128 units,
+alpha 1e-6, up to 2,000 epochs). It asks two questions. Does the shipped default, temperature on probabilities,
+help them? And does it matter that the shipped map sees `log p` clipped at 1e-12 rather than the logits?
+`LogitTemperature` on `mlp.mlp_logits` (the forward pass stopped before the softmax) is the same map wherever no class
+underflows the clip. Fresh seeds 50-59; rules in `multiclass_l.PREREGISTERED`, committed before the run:
+
+- **H1:** temperature lowers classwise ECE vs none on >= 7/10 seeds in >= 3 of 4 cells, with no cell's NLL up > 0.01.
+- **H2:** the logit path lowers NLL vs the probability path (float noise is a tie) on >= 7/10 seeds in >= 2 cells,
+  with no cell's ECE up > 0.002. If it passed, models that expose logits would use it.
+- **Expectation** (dev seeds 100-102): H1 passes, H2 fails.
+
+Run: `python scripts/run_slice_l.py` (~2 min; `results/slice_l_grid.csv`, `results/slice_l_decisions.json`).
+
+| dataset | model | accuracy | T | classwise ECE none / temperature | ECE wins | NLL none / temperature | NLL logit - probability path (wins) | rows with a class < 1e-12 |
+| --- | --- | ---: | ---: | --- | ---: | --- | --- | ---: |
+| digits | mlp_es | 0.912 | 0.55 | 0.0251 / 0.0087 | 10/10 | 0.393 / 0.298 | 0.000 (0/10) | 0.000 |
+| digits | mlp_long | 0.974 | 1.05 | 0.0030 / 0.0032 | 4/10 | 0.106 / 0.107 | 0.000 (0/10) | 0.001 |
+| synth5 | mlp_es | 0.677 | 0.98 | 0.0310 / 0.0295 | 4/10 | 0.946 / 0.945 | 0.000 (0/10) | 0.000 |
+| synth5 | mlp_long | 0.616 | 5.84 | 0.1208 / 0.0279 | 10/10 | 2.896 / 1.050 | +0.008 (0/10) | 0.254 |
+
+- **H1 fails (2 of 4 cells against a bar of 3).** Per the rule, temperature is marked *not validated* for neural nets,
+  though it stays the package default for the slice G models. Where an MLP is miscalibrated, temperature fixes it
+  on every seed, in both directions. The early-stopped net is *under*-confident on digits (T 0.55, ECE
+  0.0251 → 0.0087). The long-trained net is badly over-confident on the noisy synth5 (T 5.84, NLL 2.896 → 1.050).
+  Where the net is already calibrated (T near 1) it is a coin flip (4/10), and it never raises NLL by more than
+  0.001. The bar counted cells, and half the cells had nothing to fix.
+- **H2 fails; the logit path stays OFF.** In three cells the two paths agree to float precision. On synth5/mlp_long,
+  where a quarter of test rows have a class below 1e-12, the logit path is *worse* (NLL +0.008, 0/10 wins).
+- The expectation was wrong on H1 (dev seeds: 3/3 ECE wins on synth5/mlp_es, 4/10 on evaluation) and right on H2.
+
+### Post-hoc reading (decides nothing; `python scripts/run_slice_l.py --posthoc`, `results/slice_l_posthoc_clip.csv`)
+
+- On synth5/mlp_long the logit path's NLL loss comes from 0.8% of test rows, the ones whose *true* class
+  probability underflows 1e-12 (confidently wrong rows). They cost +1.05 nats each; on the other rows the logit
+  path is 0.0008 better. The clip caps those rows' loss before scaling, so the probability path also fits a lower T
+  (5.84 vs 5.97, lower on all 10 seeds). The probability path wins by truncating the loss, not by calibrating better.
+  A loss with an explicit cap would be the honest version of that, and it is not tested.
+
+### Weaknesses
+
+- Two small sklearn MLPs on two tabular datasets; no convolutional or deep nets, and no data augmentation or
+  label smoothing, which change calibration in known ways.
+- The H1 bar counted cells, not effect size. A rule conditioned on whether there is miscalibration to fix (e.g. on
+  the calibration-set NLL gain) would read these results differently, but it was not pre-registered.
 
 ## Slice K (2026-11-24): slice J re-scored with converged fits; the verdicts hold, and the default stop was early stopping
 
@@ -590,6 +639,7 @@ python scripts/run_label_shift_slice.py         # slice D (label shift, costs, w
 python scripts/run_drift_stream_slice.py        # slice E (per-row decisions, abrupt drift, online priors)
 python scripts/run_small_jump_slice.py          # slice F (small prior jumps, CUSUM drift size)
 python scripts/run_multiclass_slice.py          # slice G (multiclass temperature vs vector scaling)
+python scripts/run_slice_l.py                   # slice L (temperature for MLPs, probability vs logit path; ~2 min, --posthoc ~2 min)
 ```
 
 ## Slice B results (make_classification_hard_binary, n=1200, outer=5, inner=3)
@@ -713,6 +763,8 @@ src/model_eval_calibration/
   multiclass.py     # slice G: top-label / classwise ECE, multiclass Brier / NLL, temperature + vector scaling, default map
   multiclass_eval.py # slice G harness: digits / synth5 x 3 models, pre-registered H1/H2, saturation post-hoc
   multiclass_j.py   # slice J protocol: fixed-lambda and holdout-lambda Dirichlet vs temperature
+  mlp.py            # slice L: raw logits from a fitted MLPClassifier (forward pass before the softmax)
+  multiclass_l.py   # slice L protocol: temperature for MLPs, probability vs logit path, clip post-hoc
 scripts/run_calibration_slice.py
 scripts/run_nested_calibration_slice.py
 scripts/run_shift_conformal_slice.py
@@ -721,6 +773,7 @@ scripts/run_drift_stream_slice.py
 scripts/run_small_jump_slice.py
 scripts/run_multiclass_slice.py
 scripts/run_slice_j.py
+scripts/run_slice_l.py
 results/                      # slice G grid, decisions, report, saturation (committed)
 .github/workflows/tests.yml   # pytest on push / PR (py3.11, py3.12)
 tests/
@@ -729,7 +782,7 @@ tests/
 ## Next slices (not done)
 
 - Multiclass calibration under shift (Dirichlet with a wider grid, a fixed lambda and a holdout choice are done in slices I-J, re-scored converged in K; all OFF)
-- Temperature scaling for neural nets (binary temperature is done in slice C; multiclass logits are not)
+- Temperature scaling for deeper nets (slice L covers two small sklearn MLPs: not validated by its cell-count bar, logit path OFF)
 - Real-data shift benchmarks (e.g. time-split public tabular sets) for the slice C / D methods
 - Mixed label + covariate shift; multiclass BBSE / EM with a regularised confusion matrix
 - Conditional-coverage diagnostics beyond class (Mondrian is done in slice D)
