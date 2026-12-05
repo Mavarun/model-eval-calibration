@@ -3,6 +3,7 @@
 
 Writes results/slice_l_grid.csv and results/slice_l_decisions.json.
 Rules: model_eval_calibration.multiclass_l.PREREGISTERED (committed before this run). ~2 min.
+--posthoc: where the logit path loses NLL (decides nothing) -> results/slice_l_posthoc_clip.csv, ~2 min.
 """
 
 from __future__ import annotations
@@ -17,7 +18,16 @@ sys.path.insert(0, str(ROOT / "src"))
 from model_eval_calibration import multiclass_l as L  # noqa: E402
 
 
+def posthoc() -> int:
+    ph = L.posthoc_clip()
+    ph.to_csv(ROOT / "results" / "slice_l_posthoc_clip.csv", index=False, float_format="%.6f")
+    print(ph.round(4).to_string(index=False))
+    return 0
+
+
 def main() -> int:
+    if "--posthoc" in sys.argv[1:]:
+        return posthoc()
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
     grid = L.run_grid()

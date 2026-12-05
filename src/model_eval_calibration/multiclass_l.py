@@ -128,3 +128,35 @@ def decide(long: pd.DataFrame) -> dict:
     return {"H1": h1, "H2": h2, "temperature_for_mlps": "validated" if h1 else "not validated",
             "recommended_path": "logits" if h2 else "probabilities",
             "temperature_vs_none": t.to_dict("records"), "logit_vs_probability": lg.to_dict("records")}
+
+
+def posthoc_clip(seeds: Iterable[int] = EVAL_SEEDS, dataset: str = "synth5", model: str = "mlp_long") -> pd.DataFrame:
+    """Post-hoc reading that decides nothing: where the logit path loses NLL to the probability path.
+
+    The two paths differ only through the 1e-12 clip on ``log p``. Test rows are split by whether the
+    base model's probability for the *true* class underflows the clip (a confidently wrong row). The
+    clip caps those rows' log-loss before scaling, so the probability path both pays less on them and
+    fits a slightly lower T. Reports, per seed, the share of such rows and the mean per-row NLL
+    difference (logit - probability) on them and on the rest.
+    """
+    rows = []
+    for s in seeds:
+        x, y = load(dataset, s)
+        x_tr, y_tr, x_cal, y_cal, x_te, y_te = split(x, y, s)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            m = make_mlp(model, s).fit(x_tr, y_tr)
+        p_cal, p_te = _renorm(m.predict_proba(x_cal)), _renorm(m.predict_proba(x_te))
+        pt = MulticlassTemperature().fit(p_cal, y_cal)
+        lt = LogitTemperature().fit(mlp_logits(m, x_cal), y_cal)
+        idx = np.arange(y_te.size)
+        q_p = np.clip(pt.transform(p_te)[idx, y_te], 1e-12, 1.0)
+        q_l = np.clip(lt.transform(mlp_logits(m, x_te))[idx, y_te], 1e-12, 1.0)
+        d = np.log(q_p) - np.log(q_l)  # per-row NLL(logit) - NLL(probability)
+        wrong = p_te[idx, y_te] < UNDERFLOW
+        rows.append({"seed": s, "T_prob": pt.T_, "T_logit": lt.T_, "share_true_underflow": float(wrong.mean()),
+                     "nll_diff_underflow_rows": float(d[wrong].mean()) if wrong.any() else np.nan,
+                     "nll_diff_other_rows": float(d[~wrong].mean()),
+                     "nll_diff_total": float(d.mean()),
+                     "share_of_diff_from_underflow_rows": float(d[wrong].sum() / d.sum()) if d.sum() != 0 else np.nan})
+    return pd.DataFrame(rows)
