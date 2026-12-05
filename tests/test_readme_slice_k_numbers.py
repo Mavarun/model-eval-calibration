@@ -12,7 +12,7 @@ D = json.loads((ROOT / "results" / "slice_k_decisions.json").read_text())
 
 
 def test_overview_and_order():
-    assert "11. **Slice K (this PR)**" in README and "10. **Slice J**:" in README
+    assert "11. **Slice K**:" in README and "10. **Slice J**:" in README
     assert README.index("## Slice K (2026-11-24)") < README.index("## Slice J (2026-11-24)")
     assert "Slice K re-scores slice J converged: both verdicts hold." in README
 
