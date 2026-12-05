@@ -300,3 +300,42 @@ def fit_multiclass_map(p_cal, y_cal, method: str = RECOMMENDED_MULTICLASS_MAP):
 class _Identity:
     def transform(self, p) -> np.ndarray:
         return np.asarray(p, dtype=float)
+
+
+class LogitTemperature:
+    """softmax(z / T) on raw logits ``z``, T > 0 fitted by NLL on calibration rows (slice L).
+
+    :class:`MulticlassTemperature` works on probabilities and takes ``log p`` clipped at ``log(1e-12)``.
+    Without the clip the two are the same map, because ``log softmax(z) = z - logsumexp(z)`` and the
+    softmax ignores a per-row constant. They differ only on rows where some class probability
+    underflows the clip, which happens with over-confident neural nets. This class skips the round
+    trip through probabilities when the model exposes its logits.
+    """
+
+    def __init__(self) -> None:
+        self.T_: float | None = None
+
+    def fit(self, z, y):
+        z = np.asarray(z, dtype=float)
+        y = np.asarray(y, dtype=int)
+        if z.ndim != 2 or y.shape != (z.shape[0],) or not np.isfinite(z).all():
+            raise ValueError("need finite logits of shape (n, k) and labels of shape (n,)")
+        if y.min() < 0 or y.max() >= z.shape[1]:
+            raise ValueError("labels must index the logit columns")
+        idx = np.arange(y.size)
+
+        def f(theta):
+            t = np.exp(theta[0])
+            ls = log_softmax(z / t, axis=1)
+            q = np.exp(ls)
+            g = np.mean(z[idx, y] - np.sum(q * z, axis=1)) / t
+            return -ls[idx, y].mean(), np.array([g])
+
+        r = minimize(f, x0=np.zeros(1), jac=True, method="L-BFGS-B", bounds=[(-5.0, 5.0)])
+        self.T_ = float(np.exp(r.x[0]))
+        return self
+
+    def transform(self, z) -> np.ndarray:
+        if self.T_ is None:
+            raise RuntimeError("fit first")
+        return np.exp(log_softmax(np.asarray(z, dtype=float) / self.T_, axis=1))
