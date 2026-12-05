@@ -1,0 +1,84 @@
+{
+  "H1": false,
+  "H2": false,
+  "temperature_for_mlps": "not validated",
+  "recommended_path": "probabilities",
+  "temperature_vs_none": [
+    {
+      "dataset": "digits",
+      "model": "mlp_es",
+      "ece_wins": 10,
+      "ece_diff": -0.016454536632646417,
+      "nll_diff": -0.0946629320079497,
+      "acc_diff": 0.0,
+      "n_seeds": 10
+    },
+    {
+      "dataset": "digits",
+      "model": "mlp_long",
+      "ece_wins": 4,
+      "ece_diff": 0.0001784565981209567,
+      "nll_diff": 0.0008310007482101748,
+      "acc_diff": 0.0,
+      "n_seeds": 10
+    },
+    {
+      "dataset": "synth5",
+      "model": "mlp_es",
+      "ece_wins": 4,
+      "ece_diff": -0.0014483892340865386,
+      "nll_diff": -0.0006210706152600887,
+      "acc_diff": 0.0,
+      "n_seeds": 10
+    },
+    {
+      "dataset": "synth5",
+      "model": "mlp_long",
+      "ece_wins": 10,
+      "ece_diff": -0.09293683473535116,
+      "nll_diff": -1.8456959206572185,
+      "acc_diff": 0.0,
+      "n_seeds": 10
+    }
+  ],
+  "logit_vs_probability": [
+    {
+      "dataset": "digits",
+      "model": "mlp_es",
+      "nll_wins": 0,
+      "nll_diff": -2.7755575615628915e-18,
+      "ece_diff": -1.7347234759768072e-19,
+      "n_seeds": 10
+    },
+    {
+      "dataset": "digits",
+      "model": "mlp_long",
+      "nll_wins": 0,
+      "nll_diff": -9.005504675307918e-14,
+      "ece_diff": 7.361299070307581e-16,
+      "n_seeds": 10
+    },
+    {
+      "dataset": "synth5",
+      "model": "mlp_es",
+      "nll_wins": 0,
+      "nll_diff": 1.1102230246251566e-17,
+      "ece_diff": -3.122502256758253e-18,
+      "n_seeds": 10
+    },
+    {
+      "dataset": "synth5",
+      "model": "mlp_long",
+      "nll_wins": 0,
+      "nll_diff": 0.00796402442883557,
+      "ece_diff": 0.001010113733444153,
+      "n_seeds": 10
+    }
+  ],
+  "preregistered": {
+    "H1_temperature_for_mlps": "The shipped default (temperature on probabilities) is confirmed for MLPs iff, in >= 3 of the 4 (dataset, MLP) cells, it lowers test classwise ECE vs 'none' on >= 7 of 10 seeds (50-59), AND in no cell does it raise mean test NLL by more than 0.01. Otherwise the README marks temperature as not validated for neural nets.",
+    "H2_logit_path": "LogitTemperature on mlp_logits becomes the recommended path for models that expose logits iff, in >= 2 of 4 cells, it lowers test NLL vs probability-path temperature by more than 1e-9 (float noise is a tie) on >= 7 of 10 seeds, AND in no cell does it raise mean test classwise ECE by more than 0.002. Otherwise OFF (the probability path stays).",
+    "expectation": "Written before the run, from dev seeds 100-102: H1 passes (temperature wins ECE on 3/3 dev seeds in digits/mlp_es, synth5/mlp_es and synth5/mlp_long; digits/mlp_long is already calibrated, T ~ 1, and loses, with NLL +0.001 to +0.007). The early-stopped net is under-confident on digits (T ~ 0.5), not over-confident. H2 fails: the two paths agree to float precision except synth5/mlp_long, where about 19% of test rows have a class below 1e-12 and the logit path is slightly worse on NLL (+0.004).",
+    "reported_not_decided": "Fitted T, accuracy, top-label ECE, Brier, and the share of test rows with an underflowing class."
+  }
+}
