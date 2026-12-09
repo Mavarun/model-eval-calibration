@@ -13,10 +13,73 @@ Research slices on **model evaluation beyond accuracy**:
 9. **Slice I**: Dirichlet with a **wider ODIR lambda grid** (to 1e3), pre-registered on fresh seeds. Still OFF; temperature stays the default.
 10. **Slice J**: Dirichlet with a **fixed lambda (100)** or lambda chosen on a **30% holdout**, pre-registered on fresh seeds. Both OFF; temperature stays the default.
 11. **Slice K**: slice J **re-scored with converged Dirichlet fits** (`converge=True`). Verdicts hold; the default stop was acting as early stopping for flexible maps.
-12. **Slice L (this PR)**: **temperature scaling for MLPs**, on probabilities vs on raw logits, pre-registered on fresh seeds. Temperature fixes the miscalibrated nets on every seed but misses the 3-of-4-cell bar (not validated for neural nets); the logit path stays OFF.
+12. **Slice L**: **temperature scaling for MLPs**, on probabilities vs on raw logits, pre-registered on fresh seeds. Temperature fixes the miscalibrated nets on every seed but misses the 3-of-4-cell bar (not validated for neural nets); the logit path stays OFF.
+13. **Slice M (this PR)**: **temperature behind a calibration-set gate** (5-fold CV NLL gain > 0.002), pre-registered on fresh seeds across slice G's and L's 10 cells. All three bars pass and `gated_temperature` becomes the default, but it never beats plain temperature by more than noise and gives up small gains where it closes.
 
 Public / synthetic data only. Methodology demos -- **not** production accuracy claims.
 
+
+## Slice M (2026-12-09): temperature behind a calibration-set gate; all three pre-registered bars pass and it becomes the default, but it never beats plain temperature by more than noise
+
+Slice L's weakness: its bar counted cells, and half the cells had nothing to fix. It named the missing rule, one
+*conditioned on whether there is miscalibration to fix*. `GatedTemperature` fits temperature only when 5-fold
+stratified CV on the calibration rows shows a mean held-out NLL gain above 0.002 nats; otherwise it is exactly the
+identity. Test rows are never seen. Ten cells: slice G's logistic / random forest / naive Bayes and slice L's two
+MLPs, on `digits` and `synth5`, slice G's 50/20/30 split. Fresh seeds 60-69, no dev run. Rules in
+`multiclass_m.PREREGISTERED`, committed before the run:
+
+- **M1:** in no cell does gated temperature raise mean test NLL vs none by more than 0.001.
+- **M2:** in every cell where plain temperature lowers mean test NLL vs none by more than 0.01, gated keeps >= 90%
+  of that gain.
+- **M3:** in no cell is gated's mean classwise ECE more than 0.002 above plain temperature's.
+- If all pass, `RECOMMENDED_MULTICLASS_MAP` switches to `gated_temperature`. **Expectation:** all pass, M3 the risk.
+
+Run: `python scripts/run_slice_m.py` (~3 min; `results/slice_m_grid.csv`, `results/slice_m_decisions.json`).
+
+| dataset | model | T (temperature) | gate open (share of seeds) | mean CV gain | NLL none / temperature / gated | classwise ECE none / temperature / gated |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| digits | logistic | 0.87 | 0.1 | -0.0015 | 0.1284 / 0.1248 / 0.1282 | 0.0044 / 0.0039 / 0.0043 |
+| digits | random_forest | 0.29 | 1.0 | +0.2637 | 0.3676 / 0.1074 / 0.1074 | 0.0389 / 0.0035 / 0.0035 |
+| digits | naive_bayes | 6.07 | 1.0 | +2.0513 | 2.5391 / 0.5842 / 0.5842 | 0.0262 / 0.0286 / 0.0286 |
+| digits | mlp_es | 0.58 | 1.0 | +0.0925 | 0.3713 / 0.2697 / 0.2697 | 0.0245 / 0.0080 / 0.0080 |
+| digits | mlp_long | 1.00 | 0.0 | -0.0031 | 0.1074 / 0.1068 / 0.1074 | 0.0035 / 0.0035 / 0.0035 |
+| synth5 | logistic | 1.05 | 0.2 | +0.0004 | 1.2352 / 1.2346 / 1.2346 | 0.0328 / 0.0337 / 0.0332 |
+| synth5 | random_forest | 0.63 | 1.0 | +0.0749 | 0.9165 / 0.8385 / 0.8385 | 0.0765 / 0.0315 / 0.0315 |
+| synth5 | naive_bayes | 1.78 | 1.0 | +0.1079 | 1.3265 / 1.2170 / 1.2170 | 0.0543 / 0.0372 / 0.0372 |
+| synth5 | mlp_es | 1.04 | 0.2 | +0.0013 | 0.9231 / 0.9201 / 0.9207 | 0.0330 / 0.0342 / 0.0342 |
+| synth5 | mlp_long | 5.77 | 1.0 | +1.7566 | 2.6900 / 1.0015 / 1.0015 | 0.1104 / 0.0291 / 0.0291 |
+
+- **M1, M2 and M3 pass, so the default switches to `gated_temperature`** (`fit_multiclass_map()`; `'temperature'`
+  stays selectable). The gate opened on 10/10 seeds in all 6 cells with something to fix and kept 100% of the
+  gain there. It never raised NLL vs none, and its ECE is within 0.0004 of plain temperature everywhere.
+- **What the bars did not ask:** gated vs plain temperature head to head. Plain temperature never raised mean test
+  NLL vs none in any cell on these seeds, so the gate had no harm to avoid on average. Where it closed it gave up
+  small gains: on mean NLL gated is worse than plain temperature in 3 cells (digits/logistic +0.0034, digits/mlp_long
+  +0.0006, synth5/mlp_es +0.0006) and better in 1 (synth5/logistic, by 0.00003). The expectation was right on the
+  bars. It missed that the gate would add nothing on average.
+
+### Post-hoc reading (decides nothing; `python scripts/run_slice_m.py --posthoc`, `results/slice_m_posthoc_closed.json`)
+
+- The gate closed on 35 (cell, seed) pairs, all in the four cells with T near 1. On those, plain temperature would
+  have been worse on test NLL on only 10 (largest harm avoided 0.0011 nats) and better on 25. Closing gave up 0.0013
+  nats per closed seed on average.
+- Over all 100 (cell, seed) pairs the CV gain ranks plain temperature's real test gain well (Spearman 0.95). The gate
+  measures the right thing; the 0.002 eps is set above the size of the gains it then gives up.
+
+### Assumptions and limits
+
+- Same two tabular datasets, five sklearn models and one split as slices G-L. The 30% test split gives a few hundred
+  rows on digits, so NLL differences of 0.001 are near the seed-to-seed noise.
+- The gate costs 5 extra temperature fits on the calibration rows. With fewer than 5 rows in some class it uses
+  fewer folds, and it raises an error below 2.
+
+### Weaknesses
+
+- The switch is driven by bars that only guard against harm. On these seeds the gated default is weakly *worse*
+  than plain temperature on mean NLL (by at most 0.0034), so in practice the switch trades a tiny average loss for
+  protection against harms that did not occur. A head-to-head bar (gated vs temperature, with an eps chosen on
+  dev seeds or set to 0) is the next pre-registration. If it fails, the default should go back to plain temperature.
+- 10 seeds per cell; no shifted test sets, where a calibrated-on-source model is exactly the case a gate should catch.
 
 ## Slice L (2026-12-05): temperature scaling for neural nets; it fixes the miscalibrated MLPs, misses the 3-of-4 bar, and the logit path stays OFF
 
@@ -640,6 +703,7 @@ python scripts/run_drift_stream_slice.py        # slice E (per-row decisions, ab
 python scripts/run_small_jump_slice.py          # slice F (small prior jumps, CUSUM drift size)
 python scripts/run_multiclass_slice.py          # slice G (multiclass temperature vs vector scaling)
 python scripts/run_slice_l.py                   # slice L (temperature for MLPs, probability vs logit path; ~2 min, --posthoc ~2 min)
+python scripts/run_slice_m.py                   # slice M (gated temperature, 10 cells; ~3 min, --posthoc reads the grid)
 ```
 
 ## Slice B results (make_classification_hard_binary, n=1200, outer=5, inner=3)
@@ -765,6 +829,7 @@ src/model_eval_calibration/
   multiclass_j.py   # slice J protocol: fixed-lambda and holdout-lambda Dirichlet vs temperature
   mlp.py            # slice L: raw logits from a fitted MLPClassifier (forward pass before the softmax)
   multiclass_l.py   # slice L protocol: temperature for MLPs, probability vs logit path, clip post-hoc
+  multiclass_m.py   # slice M protocol: temperature behind a calibration-set CV gate (GatedTemperature in multiclass.py), closed-gate post-hoc
 scripts/run_calibration_slice.py
 scripts/run_nested_calibration_slice.py
 scripts/run_shift_conformal_slice.py
@@ -774,6 +839,7 @@ scripts/run_small_jump_slice.py
 scripts/run_multiclass_slice.py
 scripts/run_slice_j.py
 scripts/run_slice_l.py
+scripts/run_slice_m.py
 results/                      # slice G grid, decisions, report, saturation (committed)
 .github/workflows/tests.yml   # pytest on push / PR (py3.11, py3.12)
 tests/
@@ -783,6 +849,7 @@ tests/
 
 - Multiclass calibration under shift (Dirichlet with a wider grid, a fixed lambda and a holdout choice are done in slices I-J, re-scored converged in K; all OFF)
 - Temperature scaling for deeper nets (slice L covers two small sklearn MLPs: not validated by its cell-count bar, logit path OFF)
+- Gated vs plain temperature head to head (slice M's bars only guarded against harm; the gate gave up small gains), and gating under covariate / label shift
 - Real-data shift benchmarks (e.g. time-split public tabular sets) for the slice C / D methods
 - Mixed label + covariate shift; multiclass BBSE / EM with a regularised confusion matrix
 - Conditional-coverage diagnostics beyond class (Mondrian is done in slice D)

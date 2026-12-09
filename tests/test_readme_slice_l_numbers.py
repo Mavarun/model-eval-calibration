@@ -19,7 +19,7 @@ def _signed(x):
 
 
 def test_overview_order_and_run_line():
-    assert "12. **Slice L (this PR)**" in README and "11. **Slice K**:" in README
+    assert "12. **Slice L**:" in README and "11. **Slice K**:" in README
     assert README.index("## Slice L (2026-12-05)") < README.index("## Slice K (2026-11-24)")
     assert "python scripts/run_slice_l.py" in README
 
