@@ -1,0 +1,45 @@
+{
+  "n_closed": 35,
+  "temp_worse_nll_closed": 10,
+  "mean_nll_given_up": 0.001295028571428569,
+  "max_nll_harm_avoided": 0.0011120000000000019,
+  "spearman_cv_gain_vs_test_gain": 0.9490429042904289,
+  "cells": [
+    {
+      "dataset": "digits",
+      "model": "logistic",
+      "n_closed": 9,
+      "temp_worse_nll": 0,
+      "mean_nll_temp_minus_none": -0.0037840000000000005,
+      "max_nll_harm_avoided": -0.00036899999999999433,
+      "temp_worse_ece": 0
+    },
+    {
+      "dataset": "digits",
+      "model": "mlp_long",
+      "n_closed": 10,
+      "temp_worse_nll": 3,
+      "mean_nll_temp_minus_none": -0.0005967999999999994,
+      "max_nll_harm_avoided": 0.000793000000000002,
+      "temp_worse_ece": 4
+    },
+    {
+      "dataset": "synth5",
+      "model": "logistic",
+      "n_closed": 8,
+      "temp_worse_nll": 4,
+      "mean_nll_temp_minus_none": 3.149999999998987e-05,
+      "max_nll_harm_avoided": 0.0011120000000000019,
+      "temp_worse_ece": 6
+    },
+    {
+      "dataset": "synth5",
+      "model": "mlp_es",
+      "n_closed": 8,
+      "temp_worse_nll": 3,
+      "mean_nll_temp_minus_none": -0.0006942499999999796,
+      "max_nll_harm_avoided": 0.0008420000000000094,
+      "temp_worse_ece": 3
+    }
+  ]
+}
