@@ -319,7 +319,11 @@ class DirichletScaling:
 # Slice G, pre-registered H1 passed and H2 failed (results/slice_g_decisions.json): temperature
 # lowered test classwise ECE on 10/10 seeds in 4 of 6 (dataset, model) cells without raising NLL
 # by more than 0.01 anywhere; vector scaling beat it in only 2 cells (both naive Bayes).
-RECOMMENDED_MULTICLASS_MAP = "temperature"
+# Slice M (results/slice_m_decisions.json): the pre-registered M1-M3 passed on seeds 60-69, so the default is
+# temperature behind the calibration-set gate. It kept 100% of temperature's NLL gain in the 6 cells with
+# something to fix and never raised NLL vs none; where it closed it gave up small gains (digits/logistic +0.0034
+# NLL vs plain temperature). 'temperature' stays available.
+RECOMMENDED_MULTICLASS_MAP = "gated_temperature"
 
 
 def fit_multiclass_map(p_cal, y_cal, method: str = RECOMMENDED_MULTICLASS_MAP):
