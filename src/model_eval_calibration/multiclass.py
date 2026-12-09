@@ -147,6 +147,49 @@ class MulticlassTemperature:
         return np.exp(log_softmax(_logp(p) / self.T_, axis=1))
 
 
+class GatedTemperature:
+    """Temperature scaling applied only when cross-validation on the calibration rows says it helps (slice M).
+
+    The calibration rows are split into ``folds`` stratified folds (``seed``). On each, temperature is fitted
+    on the rest and the held-out NLL with and without it is compared. If the mean held-out gain exceeds
+    ``eps`` nats, the map is temperature fitted on all calibration rows; otherwise it is the identity.
+    ``cv_gain_`` and ``applied_`` record the decision; ``T_`` is the full-set T (1.0 when not applied).
+    """
+
+    def __init__(self, folds: int = 5, eps: float = 0.002, seed: int = 0) -> None:
+        if folds < 2:
+            raise ValueError("folds must be >= 2")
+        self.folds, self.eps, self.seed = int(folds), float(eps), int(seed)
+        self.T_: float | None = None
+        self.cv_gain_: float | None = None
+        self.applied_: bool | None = None
+
+    def fit(self, p, y):
+        from sklearn.model_selection import StratifiedKFold
+
+        y, p = _check(y, p)
+        _, counts = np.unique(y, return_counts=True)
+        k = int(min(self.folds, counts.min()))
+        if k < 2:
+            raise ValueError("every class needs at least 2 calibration rows for the gate")
+        gains = []
+        for tr, va in StratifiedKFold(k, shuffle=True, random_state=self.seed).split(p, y):
+            t = MulticlassTemperature().fit(p[tr], y[tr])
+            gains.append(multiclass_nll(y[va], p[va]) - multiclass_nll(y[va], t.transform(p[va])))
+        self.cv_gain_ = float(np.mean(gains))
+        self.applied_ = bool(self.cv_gain_ > self.eps)
+        self._t = MulticlassTemperature().fit(p, y) if self.applied_ else None
+        self.T_ = self._t.T_ if self.applied_ else 1.0
+        return self
+
+    def transform(self, p) -> np.ndarray:
+        if self.applied_ is None:
+            raise RuntimeError("fit first")
+        if not self.applied_:
+            return np.asarray(p, dtype=float)  # exactly the 'none' map
+        return self._t.transform(p)
+
+
 class VectorScaling:
     """softmax(w * log p + b), per-class w and b, with an L2 penalty ``reg`` on (w - 1, b)."""
 
@@ -280,7 +323,7 @@ RECOMMENDED_MULTICLASS_MAP = "temperature"
 
 
 def fit_multiclass_map(p_cal, y_cal, method: str = RECOMMENDED_MULTICLASS_MAP):
-    """Fit a post-hoc multiclass map on calibration rows; ``method`` in {'temperature', 'vector', 'dirichlet', 'none'}.
+    """Fit a post-hoc multiclass map on calibration rows; ``method`` in {'temperature', 'gated_temperature', 'vector', 'dirichlet', 'none'}.
 
     The default is the slice-G recommendation. ``'none'`` returns an object whose ``transform`` is
     the identity, so callers can switch calibration off without branching.
@@ -291,10 +334,12 @@ def fit_multiclass_map(p_cal, y_cal, method: str = RECOMMENDED_MULTICLASS_MAP):
         return VectorScaling().fit(p_cal, y_cal)
     if method == "dirichlet":
         return DirichletScaling().fit(p_cal, y_cal)
+    if method == "gated_temperature":
+        return GatedTemperature().fit(p_cal, y_cal)
     if method == "none":
         _check(y_cal, p_cal)
         return _Identity()
-    raise ValueError("method must be 'temperature', 'vector', 'dirichlet' or 'none'")
+    raise ValueError("method must be 'temperature', 'gated_temperature', 'vector', 'dirichlet' or 'none'")
 
 
 class _Identity:
