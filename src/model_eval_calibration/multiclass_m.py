@@ -58,3 +58,91 @@ PREREGISTERED = {
         "Share of seeds on which the gate opens per cell, the mean CV gain, fitted T, accuracy, top-label ECE, Brier."
     ),
 }
+
+
+# ---------------------------------------------------------------------------
+# The run (written after the protocol above was committed; nothing in it changes a frozen choice).
+
+import warnings  # noqa: E402
+from typing import Iterable  # noqa: E402
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+
+def _fit_model(model: str, seed: int, x_tr, y_tr):
+    from sklearn.exceptions import ConvergenceWarning
+
+    from model_eval_calibration.multiclass_eval import make_model
+    from model_eval_calibration.multiclass_l import make_mlp
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        m = make_mlp(model, seed) if model in MODELS_L else make_model(model, seed)
+        return m.fit(x_tr, y_tr)
+
+
+def run_cell(dataset: str, model: str, seed: int) -> list[dict]:
+    from model_eval_calibration.multiclass import (
+        GatedTemperature, MulticlassTemperature, classwise_ece, multiclass_brier, multiclass_nll, top_label_ece,
+    )
+    from model_eval_calibration.multiclass_eval import _renorm, load, split
+
+    x, y = load(dataset, seed)
+    x_tr, y_tr, x_cal, y_cal, x_te, y_te = split(x, y, seed)
+    m = _fit_model(model, seed, x_tr, y_tr)
+    p_cal, p_te = _renorm(m.predict_proba(x_cal)), _renorm(m.predict_proba(x_te))
+    out = []
+    for name in MAPS:
+        extra = {"T": np.nan, "gate_open": np.nan, "cv_gain": np.nan}
+        if name == "none":
+            q = p_te
+        elif name == "temperature":
+            f = MulticlassTemperature().fit(p_cal, y_cal)
+            q, extra["T"] = f.transform(p_te), f.T_
+        else:
+            f = GatedTemperature(folds=GATE_FOLDS, eps=GATE_EPS, seed=seed).fit(p_cal, y_cal)
+            q = f.transform(p_te)
+            extra.update(T=f.T_, gate_open=float(f.applied_), cv_gain=f.cv_gain_)
+        out.append({"seed": seed, "dataset": dataset, "model": model, "map": name, "n_test": len(y_te),
+                    "accuracy": float((q.argmax(axis=1) == y_te).mean()), "classwise_ece": classwise_ece(y_te, q),
+                    "top_label_ece": top_label_ece(y_te, q), "brier": multiclass_brier(y_te, q),
+                    "nll": multiclass_nll(y_te, q), **extra})
+    return out
+
+
+def run_grid(seeds: Iterable[int] = EVAL_SEEDS, datasets=("digits", "synth5"), models=MODELS_G + MODELS_L) -> pd.DataFrame:
+    return pd.DataFrame([r for d in datasets for m in models for s in seeds for r in run_cell(d, m, s)])
+
+
+def cell_table(long: pd.DataFrame) -> pd.DataFrame:
+    g = long.groupby(["dataset", "model", "map"], sort=False)[["nll", "classwise_ece", "accuracy"]].mean().unstack("map")
+    rows = []
+    for (d, m), r in g.iterrows():
+        sub = long[(long.dataset == d) & (long.model == m) & (long["map"] == "gated_temperature")]
+        gain_t = r[("nll", "none")] - r[("nll", "temperature")]
+        gain_g = r[("nll", "none")] - r[("nll", "gated_temperature")]
+        rows.append({"dataset": d, "model": m,
+                     "nll_none": r[("nll", "none")], "nll_temperature": r[("nll", "temperature")],
+                     "nll_gated": r[("nll", "gated_temperature")],
+                     "ece_none": r[("classwise_ece", "none")], "ece_temperature": r[("classwise_ece", "temperature")],
+                     "ece_gated": r[("classwise_ece", "gated_temperature")],
+                     "gain_temperature": gain_t, "gain_gated": gain_g,
+                     "fix_cell": bool(gain_t > FIX_CELL_GAIN),
+                     "kept_share": gain_g / gain_t if gain_t > FIX_CELL_GAIN else np.nan,
+                     "gate_open_share": float(sub.gate_open.mean()), "mean_cv_gain": float(sub.cv_gain.mean()),
+                     "mean_T_temperature": float(long[(long.dataset == d) & (long.model == m)
+                                                      & (long["map"] == "temperature")]["T"].mean())})
+    return pd.DataFrame(rows)
+
+
+def decide(long: pd.DataFrame) -> dict:
+    """Apply :data:`PREREGISTERED`."""
+    t = cell_table(long)
+    m1 = bool(((t.nll_gated - t.nll_none) <= HARM_NLL).all())
+    fix = t[t.fix_cell]
+    m2 = bool(len(fix) > 0 and (fix.kept_share >= KEEP_SHARE).all())
+    m3 = bool(((t.ece_gated - t.ece_temperature) <= ECE_SLACK).all())
+    return {"M1": m1, "M2": m2, "M3": m3, "n_cells": int(len(t)), "n_fix_cells": int(len(fix)),
+            "recommended_map": "gated_temperature" if (m1 and m2 and m3) else "temperature",
+            "cells": t.to_dict("records")}
