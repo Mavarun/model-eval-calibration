@@ -146,3 +146,30 @@ def decide(long: pd.DataFrame) -> dict:
     return {"M1": m1, "M2": m2, "M3": m3, "n_cells": int(len(t)), "n_fix_cells": int(len(fix)),
             "recommended_map": "gated_temperature" if (m1 and m2 and m3) else "temperature",
             "cells": t.to_dict("records")}
+
+
+def posthoc_closed(long: pd.DataFrame) -> dict:
+    """Post-hoc reading that decides nothing: what closing the gate cost or saved, seed by seed.
+
+    On every (cell, seed) where the gate closed, the test NLL / classwise ECE difference temperature - none
+    is what the gate avoided (positive: it avoided a harm) or gave up (negative). Also the rank correlation
+    between the gate's CV gain and temperature's test NLL gain over all (cell, seed) pairs.
+    """
+    from scipy.stats import spearmanr
+
+    w = long.pivot_table(index=["dataset", "model", "seed"], columns="map", values=["nll", "classwise_ece"])
+    g = long[long["map"] == "gated_temperature"].set_index(["dataset", "model", "seed"])
+    d_nll = w[("nll", "temperature")] - w[("nll", "none")]
+    d_ece = w[("classwise_ece", "temperature")] - w[("classwise_ece", "none")]
+    closed = g["gate_open"] == 0
+    rows = []
+    for (d, m), sub in d_nll[closed].groupby(level=[0, 1], sort=False):
+        e = d_ece[closed].loc[(d, m)]
+        rows.append({"dataset": d, "model": m, "n_closed": int(len(sub)),
+                     "temp_worse_nll": int((sub > 0).sum()), "mean_nll_temp_minus_none": float(sub.mean()),
+                     "max_nll_harm_avoided": float(sub.max()), "temp_worse_ece": int((e > 0).sum())})
+    rho = spearmanr(g["cv_gain"], -d_nll.loc[g.index]).statistic
+    c = d_nll[closed]
+    return {"n_closed": int(closed.sum()), "temp_worse_nll_closed": int((c > 0).sum()),
+            "mean_nll_given_up": float(-c.mean()), "max_nll_harm_avoided": float(c.max()),
+            "spearman_cv_gain_vs_test_gain": float(rho), "cells": rows}
