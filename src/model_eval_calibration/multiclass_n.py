@@ -93,3 +93,76 @@ def choose_eps(table: pd.DataFrame) -> float:
     """Lowest mean difference; ties go to the larger eps."""
     best = table["mean_diff_vs_temperature"].min()
     return float(table.loc[np.isclose(table["mean_diff_vs_temperature"], best, rtol=0, atol=1e-12), "eps"].max())
+
+
+def run_cell(dataset: str, model: str, seed: int, eps_star: float) -> list[dict]:
+    from model_eval_calibration.multiclass import (
+        GatedTemperature, MulticlassTemperature, classwise_ece, multiclass_brier, multiclass_nll, top_label_ece,
+    )
+    from model_eval_calibration.multiclass_eval import _renorm, load, split
+    from model_eval_calibration.multiclass_m import _fit_model
+
+    x, y = load(dataset, seed)
+    x_tr, y_tr, x_cal, y_cal, x_te, y_te = split(x, y, seed)
+    m = _fit_model(model, seed, x_tr, y_tr)
+    p_cal, p_te = _renorm(m.predict_proba(x_cal)), _renorm(m.predict_proba(x_te))
+    out = []
+    for name in MAPS:
+        extra = {"T": np.nan, "gate_open": np.nan, "cv_gain": np.nan}
+        if name == "none":
+            q = p_te
+        elif name == "temperature":
+            f = MulticlassTemperature().fit(p_cal, y_cal)
+            q, extra["T"] = f.transform(p_te), f.T_
+        else:
+            eps = eps_star if name == "gated_star" else CURRENT_EPS
+            f = GatedTemperature(folds=GATE_FOLDS, eps=eps, seed=seed).fit(p_cal, y_cal)
+            q = f.transform(p_te)
+            extra.update(T=f.T_, gate_open=float(f.applied_), cv_gain=f.cv_gain_)
+        out.append({"seed": seed, "dataset": dataset, "model": model, "map": name, "n_test": len(y_te),
+                    "accuracy": float((q.argmax(axis=1) == y_te).mean()), "classwise_ece": classwise_ece(y_te, q),
+                    "top_label_ece": top_label_ece(y_te, q), "brier": multiclass_brier(y_te, q),
+                    "nll": multiclass_nll(y_te, q), **extra})
+    return out
+
+
+def run_grid(eps_star: float, seeds: Iterable[int] = EVAL_SEEDS, datasets=("digits", "synth5"),
+             models=("logistic", "random_forest", "naive_bayes", "mlp_es", "mlp_long")) -> pd.DataFrame:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return pd.DataFrame([r for d in datasets for m in models for s in seeds for r in run_cell(d, m, s, eps_star)])
+
+
+def cell_table(long: pd.DataFrame) -> pd.DataFrame:
+    g = long.groupby(["dataset", "model", "map"], sort=False)[["nll", "classwise_ece"]].mean().unstack("map")
+    rows = []
+    for (d, m), r in g.iterrows():
+        sub = long[(long.dataset == d) & (long.model == m)]
+        row = {"dataset": d, "model": m}
+        for k in MAPS:
+            row[f"nll_{k}"], row[f"ece_{k}"] = r[("nll", k)], r[("classwise_ece", k)]
+        row["d_nll_star"] = row["nll_gated_star"] - row["nll_temperature"]
+        row["d_nll_m"] = row["nll_gated_m"] - row["nll_temperature"]
+        row["d_ece_star"] = row["ece_gated_star"] - row["ece_temperature"]
+        row["open_star"] = float(sub[sub["map"] == "gated_star"].gate_open.mean())
+        row["open_m"] = float(sub[sub["map"] == "gated_m"].gate_open.mean())
+        row["mean_cv_gain"] = float(sub[sub["map"] == "gated_star"].cv_gain.mean())
+        row["mean_T"] = float(sub[sub["map"] == "temperature"]["T"].mean())
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def decide(long: pd.DataFrame, eps_star: float) -> dict:
+    """Apply :data:`PREREGISTERED`."""
+    t = cell_table(long)
+    n1 = bool(t.d_nll_star.mean() <= 0)
+    n2 = bool((t.d_nll_star <= CELL_SLACK_NLL).all())
+    n3 = bool((t.d_ece_star <= ECE_SLACK).all())
+    keep = n1 and n2 and n3
+    return {"eps_star": eps_star, "N1": n1, "N2": n2, "N3": n3,
+            "mean_d_nll_star": float(t.d_nll_star.mean()), "max_d_nll_star": float(t.d_nll_star.max()),
+            "max_d_ece_star": float(t.d_ece_star.max()), "mean_d_nll_m": float(t.d_nll_m.mean()),
+            "max_d_nll_m": float(t.d_nll_m.max()),
+            "cells_star_worse": int((t.d_nll_star > 0).sum()), "cells_star_better": int((t.d_nll_star < 0).sum()),
+            "recommended_map": "gated_temperature" if keep else "temperature",
+            "gate_default_eps": eps_star if keep else CURRENT_EPS, "cells": t.to_dict("records")}

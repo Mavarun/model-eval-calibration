@@ -34,7 +34,14 @@ def dev() -> int:
 def main() -> int:
     if "--dev" in sys.argv[1:]:
         return dev()
-    raise SystemExit("evaluation step not written yet")
+    eps = json.loads((OUT / "slice_n_dev_eps.json").read_text())["eps_star"]
+    grid = N.run_grid(eps)
+    grid.to_csv(OUT / "slice_n_grid.csv", index=False, float_format="%.6f")
+    dec = {**N.decide(grid, eps), "preregistered": N.PREREGISTERED}
+    (OUT / "slice_n_decisions.json").write_text(json.dumps(dec, indent=2) + "\n")
+    print(N.cell_table(grid).round(4).to_string(index=False))
+    print(json.dumps({k: v for k, v in dec.items() if k not in ("cells", "preregistered")}))
+    return 0
 
 
 if __name__ == "__main__":
