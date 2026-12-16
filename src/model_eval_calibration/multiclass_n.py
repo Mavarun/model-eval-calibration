@@ -61,3 +61,35 @@ PREREGISTERED = {
         "the dev table for every eps; accuracy, top-label ECE, Brier."
     ),
 }
+
+
+# ---------------------------------------------------------------------------
+# The run (written after the protocol above was committed; nothing in it changes a frozen choice).
+
+import json  # noqa: E402
+import warnings  # noqa: E402
+from typing import Iterable  # noqa: E402
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+
+def dev_eps_table(dev: pd.DataFrame, eps_grid: Iterable[float] = EPS_GRID) -> pd.DataFrame:
+    """Score every eps on the committed slice M rows: gated(eps) = temperature iff cv_gain > eps, else none."""
+    w = dev.pivot_table(index=["dataset", "model", "seed"], columns="map", values="nll")
+    gain = dev[dev["map"] == "gated_temperature"].set_index(["dataset", "model", "seed"])["cv_gain"].loc[w.index]
+    rows = []
+    for eps in eps_grid:
+        gated = np.where(gain > eps, w["temperature"], w["none"])
+        diff = pd.Series(gated - w["temperature"].to_numpy(), index=w.index)
+        per_cell = diff.groupby(level=[0, 1], sort=False).mean()
+        rows.append({"eps": eps, "mean_diff_vs_temperature": float(per_cell.mean()),
+                     "max_cell_diff": float(per_cell.max()), "cells_worse": int((per_cell > 0).sum()),
+                     "cells_better": int((per_cell < 0).sum()), "open_share": float((gain > eps).mean())})
+    return pd.DataFrame(rows)
+
+
+def choose_eps(table: pd.DataFrame) -> float:
+    """Lowest mean difference; ties go to the larger eps."""
+    best = table["mean_diff_vs_temperature"].min()
+    return float(table.loc[np.isclose(table["mean_diff_vs_temperature"], best, rtol=0, atol=1e-12), "eps"].max())
