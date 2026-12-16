@@ -13,7 +13,7 @@ CELLS = {(c["dataset"], c["model"]): c for c in D["cells"]}
 
 
 def test_overview_order_and_run_line():
-    assert "13. **Slice M (this PR)**" in README and "12. **Slice L**:" in README
+    assert "13. **Slice M**:" in README and "12. **Slice L**:" in README
     assert README.index("## Slice M (2026-12-09)") < README.index("## Slice L (2026-12-05)")
     assert "python scripts/run_slice_m.py" in README
 
