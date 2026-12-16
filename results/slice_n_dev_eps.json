@@ -1,0 +1,37 @@
+{
+  "eps_star": 0.0,
+  "table": [
+    {
+      "eps": 0.0,
+      "mean_diff_vs_temperature": 0.0002514899999999995,
+      "max_cell_diff": 0.0016753000000000004,
+      "cells_worse": 3,
+      "cells_better": 1,
+      "open_share": 0.71
+    },
+    {
+      "eps": 0.0005,
+      "mean_diff_vs_temperature": 0.00030048999999999945,
+      "max_cell_diff": 0.0022495,
+      "cells_worse": 3,
+      "cells_better": 1,
+      "open_share": 0.69
+    },
+    {
+      "eps": 0.001,
+      "mean_diff_vs_temperature": 0.0003422999999999995,
+      "max_cell_diff": 0.0026676000000000004,
+      "cells_worse": 3,
+      "cells_better": 1,
+      "open_share": 0.68
+    },
+    {
+      "eps": 0.002,
+      "mean_diff_vs_temperature": 0.00045325999999999917,
+      "max_cell_diff": 0.0034056000000000004,
+      "cells_worse": 3,
+      "cells_better": 1,
+      "open_share": 0.65
+    }
+  ]
+}
