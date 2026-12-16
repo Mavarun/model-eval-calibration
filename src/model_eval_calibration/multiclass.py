@@ -154,9 +154,10 @@ class GatedTemperature:
     on the rest and the held-out NLL with and without it is compared. If the mean held-out gain exceeds
     ``eps`` nats, the map is temperature fitted on all calibration rows; otherwise it is the identity.
     ``cv_gain_`` and ``applied_`` record the decision; ``T_`` is the full-set T (1.0 when not applied).
+    The default ``eps`` is 0 since slice N (eps* chosen on slice M's seeds, kept on seeds 70-79); slice M ran 0.002.
     """
 
-    def __init__(self, folds: int = 5, eps: float = 0.002, seed: int = 0) -> None:
+    def __init__(self, folds: int = 5, eps: float = 0.0, seed: int = 0) -> None:
         if folds < 2:
             raise ValueError("folds must be >= 2")
         self.folds, self.eps, self.seed = int(folds), float(eps), int(seed)
@@ -323,6 +324,9 @@ class DirichletScaling:
 # temperature behind the calibration-set gate. It kept 100% of temperature's NLL gain in the 6 cells with
 # something to fix and never raised NLL vs none; where it closed it gave up small gains (digits/logistic +0.0034
 # NLL vs plain temperature). 'temperature' stays available.
+# Slice N (results/slice_n_decisions.json): head to head vs plain temperature on fresh seeds 70-79, with eps* = 0
+# chosen on slice M's seeds, N1-N3 passed (mean NLL -0.00004 vs temperature, worst cell +0.0007), so the default
+# stays gated and GatedTemperature's default eps drops from 0.002 to 0. The margin is noise-sized.
 RECOMMENDED_MULTICLASS_MAP = "gated_temperature"
 
 
