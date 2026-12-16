@@ -16,6 +16,9 @@ def test_default_follows_the_recorded_decisions():
     assert rec["recommended"] == "temperature"  # slice G chose temperature over none / vector
     m = json.loads((ROOT / "results" / "slice_m_decisions.json").read_text())
     assert RECOMMENDED_MULTICLASS_MAP == m["recommended_map"] == "gated_temperature"  # slice M put it behind a gate
+    n = json.loads((ROOT / "results" / "slice_n_decisions.json").read_text())
+    assert RECOMMENDED_MULTICLASS_MAP == n["recommended_map"]  # slice N kept it head to head vs temperature
+    assert GatedTemperature().eps == n["gate_default_eps"] == n["eps_star"] == 0.0
 
 
 def test_fit_multiclass_map_dispatch():
