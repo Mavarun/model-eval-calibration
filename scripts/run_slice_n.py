@@ -2,6 +2,7 @@
 """Slice N: gated vs plain temperature head to head.
 
 --dev: choose eps* on slice M's committed grid (seeds 60-69) -> results/slice_n_dev_eps.json.
+--posthoc: paired reading of N1's margin (decides nothing) -> results/slice_n_posthoc_paired.json.
 (default): seeds 70-79 -> results/slice_n_grid.csv, results/slice_n_decisions.json (needs the dev file).
 Rules: model_eval_calibration.multiclass_n.PREREGISTERED (committed before either step).
 """
@@ -31,9 +32,18 @@ def dev() -> int:
     return 0
 
 
+def posthoc() -> int:
+    ph = N.posthoc_paired(pd.read_csv(OUT / "slice_n_grid.csv"), pd.read_csv(ROOT / N.DEV_GRID))
+    (OUT / "slice_n_posthoc_paired.json").write_text(json.dumps(ph, indent=2) + "\n")
+    print(json.dumps(ph))
+    return 0
+
+
 def main() -> int:
     if "--dev" in sys.argv[1:]:
         return dev()
+    if "--posthoc" in sys.argv[1:]:
+        return posthoc()
     eps = json.loads((OUT / "slice_n_dev_eps.json").read_text())["eps_star"]
     grid = N.run_grid(eps)
     grid.to_csv(OUT / "slice_n_grid.csv", index=False, float_format="%.6f")

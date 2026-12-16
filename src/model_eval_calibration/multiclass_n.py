@@ -166,3 +166,31 @@ def decide(long: pd.DataFrame, eps_star: float) -> dict:
             "cells_star_worse": int((t.d_nll_star > 0).sum()), "cells_star_better": int((t.d_nll_star < 0).sum()),
             "recommended_map": "gated_temperature" if keep else "temperature",
             "gate_default_eps": eps_star if keep else CURRENT_EPS, "cells": t.to_dict("records")}
+
+
+def posthoc_paired(long: pd.DataFrame, dev: pd.DataFrame, n_boot: int = 10_000, seed: int = 0) -> dict:
+    """Post-hoc reading that decides nothing: is N1's margin distinguishable from zero?
+
+    Per (cell, seed): d = NLL(gated_star) - NLL(temperature). Reports how many pairs differ, the sign split, an
+    exact two-sided sign test on the differing pairs, and a seed-level bootstrap 95% CI of the cell-averaged
+    mean d (resampling the 10 seeds, all cells together). Also the same mean on slice M's dev seeds at eps 0 and
+    the pooled 20-seed mean.
+    """
+    from scipy.stats import binomtest
+
+    w = long.pivot_table(index=["dataset", "model", "seed"], columns="map", values="nll")
+    d = (w["gated_star"] - w["temperature"])
+    nz = d[np.abs(d) > 1e-12]
+    by_seed = d.groupby(level="seed").mean()
+    rng = np.random.default_rng(seed)
+    seeds = by_seed.to_numpy()
+    boot = rng.choice(seeds, size=(n_boot, len(seeds)), replace=True).mean(axis=1)
+    lo, hi = np.quantile(boot, [0.025, 0.975])
+    dev_row = dev_eps_table(dev, [0.0]).iloc[0]
+    eval_mean = float(d.groupby(level=[0, 1]).mean().mean())
+    return {"n_pairs": int(len(d)), "n_differ": int(len(nz)), "gated_better": int((nz < 0).sum()),
+            "gated_worse": int((nz > 0).sum()),
+            "sign_test_p": float(binomtest(int((nz < 0).sum()), int(len(nz))).pvalue) if len(nz) else 1.0,
+            "mean_d_eval": eval_mean, "boot_ci95": [float(lo), float(hi)],
+            "mean_d_dev_eps0": float(dev_row["mean_diff_vs_temperature"]),
+            "mean_d_pooled_20_seeds": float((eval_mean + dev_row["mean_diff_vs_temperature"]) / 2)}
